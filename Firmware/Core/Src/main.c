@@ -240,6 +240,8 @@ int main(void)
 
 	if(((operationMode == PassiveEmulation) || (operationMode == StateMachineWithPassiveEmulation)) && (Prosthesis_Init.Joint == Ankle))
 		ErrorHandler(OperationModeError);
+	if((Prosthesis_Init.Joint == Knee) && (operationMode != PassiveEmulation))
+		ErrorHandler(OperationModeError);
 
 
 /*******************************************************************************

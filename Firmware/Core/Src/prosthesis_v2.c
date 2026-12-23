@@ -175,7 +175,6 @@ static float CM_threshold_footSpeed = -5.0f;
 static float CM_threshold_intoLateStanceAnkleSpeed = -5.0f;
 static float CM_threshold_intoStanceLC = 1325.0f;
 static float CM_threshold_intoSwingAnkleSpeed = 0.0f;
-static float CM_threshold_intoSwingLC = 1270.0f;
 
 static void InitStateVals(void);
 static void GetInputs(void);
@@ -185,6 +184,7 @@ static StateMachine_e RunStateMachine(void);
 static void GetCPV(void);
 static void GetTimeBasedCPV(void);//??
 static void GetSegmentConstants(float *cpv, float *a1, float *a2, float *a3);
+static void GetTimeBasedSegmentConstants(float *cpv, float *a1, float *a2, float *a3);
 static void GetThirdOrderSegmentConstants(float cpv_1, float cpv_2, float p_1, float p_2, float v_1, float v_2, float *a);
 static void GetSecondOrderSegmentConstants(float cpv_1, float cpv_2, float p_1, float p_2, float v_1, float *a);
 static void GetTrajectory(float *cpv, float *a1, float *a2, float *a3);
@@ -217,7 +217,7 @@ void InitProsthesisControl(Prosthesis_Init_t *Device_Init)
 	{
 		CM_AnkleJoint.PassiveEmulationCtrl.kd = 0.05f;
 		CM_AnkleJoint.PassiveEmulationCtrl.kp = 2.0f;
-		CM_AnkleJoint.PassiveEmulationCtrl.position = -10.0f;
+		CM_AnkleJoint.PassiveEmulationCtrl.position = -15.0f;
 
 		if(HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK)
 			ErrorHandler(CAN_Error);
@@ -236,13 +236,13 @@ void InitProsthesisControl(Prosthesis_Init_t *Device_Init)
 		CM_KneeJoint.PassEmulExtCtrl.kd = 0.01f;
 		CM_KneeJoint.PassEmulExtCtrl.torque = 10.0f;
 
-		CM_KneeJoint.CPC_Params.CPV_1 = 0.66f;
+		CM_KneeJoint.CPC_Params.CPV_1 = 0.68f;
 		CM_KneeJoint.CPC_Params.CPV_2 = 0.72f;
 		CM_KneeJoint.CPC_Params.CPV_3 = 0.98f;
-		CM_KneeJoint.CPC_Params.P_1 = 57.54f;
+		CM_KneeJoint.CPC_Params.P_1 = 61.66f;
 		CM_KneeJoint.CPC_Params.P_2 = 64.86f;
-		CM_KneeJoint.CPC_Params.P_3 = 0.54f;
-		CM_KneeJoint.CPC_Params.P_4 = 3.97f;
+		CM_KneeJoint.CPC_Params.P_3 = 0.0f;//??0.54f;
+		CM_KneeJoint.CPC_Params.P_4 = 0.0f;//??3.97f;
 
 		if(HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING) != HAL_OK)
 			ErrorHandler(CAN_Error);
@@ -268,25 +268,28 @@ void RunProsthesisControl(void)
 		static float a1[4];
 		static float a2[4];
 		static float a3[3];
+		static float timeBasedCpv[3];
+		static float timeBasedA1[4];
+		static float timeBasedA2[4];
+		static float timeBasedA3[3];
 		if(toeOff)
 		{
 			toeOff = 0;
 			GetSegmentConstants(cpv, a1, a2, a3);
+			GetTimeBasedSegmentConstants(timeBasedCpv, timeBasedA1, timeBasedA2, timeBasedA3);
 		}
 
 		if((state == SwingFlexion) || (state == SwingExtension) || (state == CPC))
 		{
 			GetTrajectory(cpv, a1, a2, a3);
-			if(timeBasedCpvValid)
-				GetTimeBasedTrajectory(cpv, a1, a2, a3);//??
-			else
-				CM_timeBasedTrajectory = 0.0f;//??
+//			if(timeBasedCpvValid)
+				GetTimeBasedTrajectory(timeBasedCpv, timeBasedA1, timeBasedA2, timeBasedA3);//??
+//			else
+//				CM_timeBasedTrajectory = 0.0f;//??
 		}
 		else
 		{
 			CM_trajectory = 0.0f;
-			CM_timeBasedCpv = 0.0f;//??
-			CM_timeBasedCpvx9 = 0.0f;//??
 			CM_timeBasedTrajectory = 0.0f;//??
 		}
 	}
@@ -594,18 +597,8 @@ static StateMachine_e RunStateMachine(void)
 	case EarlyStance:
 		SetStateVals(Device.Joint, state);
 
-		if((Device.Joint == Ankle) || (Device.Joint == Combined))
-		{
-			if(CM_footSpeed > CM_threshold_footSpeed)
-				state = MidStance;
-		}
-		else if(Device.Joint == Knee)
-			if(CM_LoadCell.Filtered.bot[0] < CM_threshold_intoSwingLC)
-			{
-				toeOff = 1;
-				timeBasedToeOff = 1;
-				state = SwingFlexion;
-			}
+		if(CM_footSpeed > CM_threshold_footSpeed)
+			state = MidStance;
 
 		break;
 
@@ -646,7 +639,7 @@ static StateMachine_e RunStateMachine(void)
 			}
 
 		}
-		else if((Device.Joint == Knee) || (Device.Joint == Combined))
+		else if(Device.Joint == Combined)
 			if(CM_KneeJoint.speed < 0.0f)
 				state = SwingExtension;
 
@@ -836,12 +829,6 @@ static void GetTimeBasedCPV(void)//??
 		timeBasedCpvValid = 1;
 		CM_timeBasedCpv = 0.0f;
 	}
-	if(timeBasedToeOff)
-	{
-		timeBasedToeOff = 0;
-		if(CM_KneeJoint.position > CM_KneeJoint.CPC_Params.P_2)
-			timeBasedCpvValid = 0;
-	}
 
 	const float totalStrideTime = 1.8f;
 	CM_timeBasedCpv += DT / totalStrideTime;
@@ -873,16 +860,49 @@ static void GetSegmentConstants(float *cpv, float *a1, float *a2, float *a3)
 	p[1] = p[0] * P_2/P_1;
 	v[1] = 0.0f;
 
-	p[3] = kneeAngleAtHeelStrike;
+	p[3] = P_4;//??kneeAngleAtHeelStrike;
 
 	float dP_34 = P_4 - P_3;
 	cpv[2] = cpv[0] + (CPV_3 - CPV_1)/(1.0f - CPV_1) * (1.0f - cpv[0]);
-	p[2] = p[3] - dP_34;
-	v[2] = 0;
+	p[2] = P_3;//??p[3] - dP_34;
+	v[2] = 0.0f;
 
 	GetThirdOrderSegmentConstants(cpv[0], cpv[1], p[0], p[1], v[0], v[1], a1);
 	GetThirdOrderSegmentConstants(cpv[1], cpv[2], p[1], p[2], v[1], v[2], a2);
-	GetSecondOrderSegmentConstants(cpv[2], 1, p[2], p[3], v[2], a3);
+	GetSecondOrderSegmentConstants(cpv[2], 1.0f, p[2], p[3], v[2], a3);
+}
+
+static void GetTimeBasedSegmentConstants(float *cpv, float *a1, float *a2, float *a3)
+{
+	float p[4];
+	float v[3];
+
+	float CPV_1 = CM_KneeJoint.CPC_Params.CPV_1;
+	float CPV_2 = CM_KneeJoint.CPC_Params.CPV_2;
+	float CPV_3 = CM_KneeJoint.CPC_Params.CPV_3;
+	float P_1 = CM_KneeJoint.CPC_Params.P_1;
+	float P_2 = CM_KneeJoint.CPC_Params.P_2;
+	float P_3 = CM_KneeJoint.CPC_Params.P_3;
+	float P_4 = CM_KneeJoint.CPC_Params.P_4;
+
+	cpv[0] = CM_timeBasedCpv;
+	p[0] = CM_KneeJoint.position;
+	v[0] = CM_KneeJoint.speed;
+
+	cpv[1] = cpv[0] + (CPV_2 - CPV_1)/(1.0f - CPV_1) * (1.0f - cpv[0]);
+	p[1] = p[0] * P_2/P_1;
+	v[1] = 0.0f;
+
+	p[3] = P_4;
+
+	float dP_34 = P_4 - P_3;
+	cpv[2] = cpv[0] + (CPV_3 - CPV_1)/(1.0f - CPV_1) * (1.0f - cpv[0]);
+	p[2] = P_3;
+	v[2] = 0.0f;
+
+	GetThirdOrderSegmentConstants(cpv[0], cpv[1], p[0], p[1], v[0], v[1], a1);
+	GetThirdOrderSegmentConstants(cpv[1], cpv[2], p[1], p[2], v[1], v[2], a2);
+	GetSecondOrderSegmentConstants(cpv[2], 1.0f, p[2], p[3], v[2], a3);
 }
 
 static void GetThirdOrderSegmentConstants(float cpv_1, float cpv_2, float p_1, float p_2, float v_1, float v_2, float *a)
@@ -904,22 +924,22 @@ static void GetSecondOrderSegmentConstants(float cpv_1, float cpv_2, float p_1, 
 
 static void GetTrajectory(float *cpv, float *a1, float *a2, float *a3)
 {
-	if((CM_cpv >= cpv[0]) && (CM_cpv < cpv[1]))
+	if(CM_cpv < cpv[1])
 		CM_trajectory = a1[0] + a1[1]*(CM_cpv-cpv[0]) + a1[2]*(CM_cpv-cpv[0])*(CM_cpv-cpv[0]) + a1[3]*(CM_cpv-cpv[0])*(CM_cpv-cpv[0])*(CM_cpv-cpv[0]);
 	else if((CM_cpv >= cpv[1]) && (CM_cpv < cpv[2]))
 		CM_trajectory = a2[0] + a2[1]*(CM_cpv-cpv[1]) + a2[2]*(CM_cpv-cpv[1])*(CM_cpv-cpv[1]) + a2[3]*(CM_cpv-cpv[1])*(CM_cpv-cpv[1])*(CM_cpv-cpv[1]);
-	else if((CM_cpv >= cpv[2]) && (CM_cpv <= 1.0f))
-		CM_trajectory = a3[0] + a3[1]*(CM_cpv-cpv[2]) + a3[2]*(CM_cpv-cpv[2])*(CM_cpv-cpv[2]);
+	else if(CM_cpv >= cpv[2])
+		CM_trajectory = a3[0] + a3[1]*(CM_cpv-cpv[2]) + a3[2]*(CM_cpv-cpv[2])*(CM_cpv-cpv[2]); //CM_KneeJoint.CPC_Params.P_3;??
 }
 
 static void GetTimeBasedTrajectory(float *cpv, float *a1, float *a2, float *a3)//??
 {
-	if((CM_timeBasedCpv >= cpv[0]) && (CM_timeBasedCpv < cpv[1]))
+	if(CM_timeBasedCpv < cpv[1])
 		CM_timeBasedTrajectory = a1[0] + a1[1]*(CM_timeBasedCpv-cpv[0]) + a1[2]*(CM_timeBasedCpv-cpv[0])*(CM_timeBasedCpv-cpv[0]) + a1[3]*(CM_timeBasedCpv-cpv[0])*(CM_timeBasedCpv-cpv[0])*(CM_timeBasedCpv-cpv[0]);
 	else if((CM_timeBasedCpv >= cpv[1]) && (CM_timeBasedCpv < cpv[2]))
 		CM_timeBasedTrajectory = a2[0] + a2[1]*(CM_timeBasedCpv-cpv[1]) + a2[2]*(CM_timeBasedCpv-cpv[1])*(CM_timeBasedCpv-cpv[1]) + a2[3]*(CM_timeBasedCpv-cpv[1])*(CM_timeBasedCpv-cpv[1])*(CM_timeBasedCpv-cpv[1]);
-	else if((CM_timeBasedCpv >= cpv[2]) && (CM_timeBasedCpv <= 1.0f))
-		CM_timeBasedTrajectory = a3[0] + a3[1]*(CM_timeBasedCpv-cpv[2]) + a3[2]*(CM_timeBasedCpv-cpv[2])*(CM_timeBasedCpv-cpv[2]);
+	else if(CM_timeBasedCpv >= cpv[2])
+		CM_timeBasedTrajectory = CM_KneeJoint.CPC_Params.P_3;//??a3[0] + a3[1]*(CM_timeBasedCpv-cpv[2]) + a3[2]*(CM_timeBasedCpv-cpv[2])*(CM_timeBasedCpv-cpv[2]);
 }
 
 static void SetCtrlParams(StateMachine_e state)
@@ -933,7 +953,7 @@ static void SetCtrlParams(StateMachine_e state)
 			CM_AnkleJoint.ProsthesisCtrl.kp = 0.0f;
 			CM_AnkleJoint.ProsthesisCtrl.position = 0.0f;
 		}
-		if((Device.Joint == Knee) || (Device.Joint == Combined))
+		if(Device.Joint == Combined)
 		{
 			CM_KneeJoint.ProsthesisCtrl.kd = 0.0f;
 			CM_KneeJoint.ProsthesisCtrl.kp = 0.0f;
@@ -949,7 +969,7 @@ static void SetCtrlParams(StateMachine_e state)
 			CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.ConstantImpedanceCtrl.kp;
 			CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.ConstantImpedanceCtrl.position;
 		}
-		if((Device.Joint == Knee) || (Device.Joint == Combined))
+		if(Device.Joint == Combined)
 		{
 			CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.ConstantImpedanceCtrl.kd;
 			CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.ConstantImpedanceCtrl.kp;
@@ -976,7 +996,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.EarlyStanceCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.EarlyStanceCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.EarlyStanceCtrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.EarlyStanceCtrl.kp;
@@ -992,7 +1012,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.MidStanceCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.MidStanceCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.MidStanceCtrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.MidStanceCtrl.kp;
@@ -1008,7 +1028,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.LateStanceCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.LateStanceCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.LateStanceCtrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.LateStanceCtrl.kp;
@@ -1024,7 +1044,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.SwingCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.SwingFlexionCtrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.SwingFlexionCtrl.kp;
@@ -1040,7 +1060,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.SwingCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.SwingExtensionCtrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.SwingExtensionCtrl.kp;
@@ -1056,7 +1076,7 @@ static void SetCtrlParams(StateMachine_e state)
 				CM_AnkleJoint.ProsthesisCtrl.kp = CM_AnkleJoint.SwingCtrl.kp;
 				CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.CPC_Ctrl.kd;
 				CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.CPC_Ctrl.kp;
@@ -1070,9 +1090,9 @@ static void SetCtrlParams(StateMachine_e state)
 		switch(state)
 		{
 		case EarlyStance:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.EarlyStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.EarlyStanceCtrl.kp == 0.0f) && (CM_AnkleJoint.EarlyStanceCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.EarlyStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.EarlyStanceCtrl.kp == 0.0f)) && (CM_AnkleJoint.EarlyStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1081,9 +1101,9 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.EarlyStanceCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
-				if((CM_KneeJoint.EarlyStanceCtrl.kd == 0.0f) && (CM_KneeJoint.EarlyStanceCtrl.kp == 0.0f) && (CM_KneeJoint.EarlyStanceCtrl.position == 0.0f))
+				if(((CM_KneeJoint.EarlyStanceCtrl.kd == 0.0f) && (CM_KneeJoint.EarlyStanceCtrl.kp == 0.0f)) && (CM_KneeJoint.EarlyStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Knee);
 				else
 				{
@@ -1096,9 +1116,9 @@ static void SetCtrlParams(StateMachine_e state)
 			break;
 
 		case MidStance:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.MidStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.MidStanceCtrl.kp == 0.0f) && (CM_AnkleJoint.MidStanceCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.MidStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.MidStanceCtrl.kp == 0.0f)) && (CM_AnkleJoint.MidStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1107,9 +1127,9 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.MidStanceCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
-				if((CM_KneeJoint.MidStanceCtrl.kd == 0.0f) && (CM_KneeJoint.MidStanceCtrl.kp == 0.0f) && (CM_KneeJoint.MidStanceCtrl.position == 0.0f))
+				if(((CM_KneeJoint.MidStanceCtrl.kd == 0.0f) && (CM_KneeJoint.MidStanceCtrl.kp == 0.0f)) && (CM_KneeJoint.MidStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Knee);
 				else
 				{
@@ -1122,9 +1142,9 @@ static void SetCtrlParams(StateMachine_e state)
 			break;
 
 		case LateStance:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.LateStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.LateStanceCtrl.kp == 0.0f) && (CM_AnkleJoint.LateStanceCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.LateStanceCtrl.kd == 0.0f) && (CM_AnkleJoint.LateStanceCtrl.kp == 0.0f)) && (CM_AnkleJoint.LateStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1133,9 +1153,9 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.LateStanceCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
-				if((CM_KneeJoint.LateStanceCtrl.kd == 0.0f) && (CM_KneeJoint.LateStanceCtrl.kp == 0.0f) && (CM_KneeJoint.LateStanceCtrl.position == 0.0f))
+				if(((CM_KneeJoint.LateStanceCtrl.kd == 0.0f) && (CM_KneeJoint.LateStanceCtrl.kp == 0.0f)) && (CM_KneeJoint.LateStanceCtrl.position == 0.0f))
 					RunPassiveEmulation(Knee);
 				else
 				{
@@ -1148,9 +1168,9 @@ static void SetCtrlParams(StateMachine_e state)
 			break;
 
 		case SwingFlexion:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f)) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1159,9 +1179,9 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
-				if((CM_KneeJoint.SwingFlexionCtrl.kd == 0.0f) && (CM_KneeJoint.SwingFlexionCtrl.kp == 0.0f) && (CM_KneeJoint.SwingFlexionCtrl.position == 0.0f))
+				if(((CM_KneeJoint.SwingFlexionCtrl.kd == 0.0f) && (CM_KneeJoint.SwingFlexionCtrl.kp == 0.0f)) && (CM_KneeJoint.SwingFlexionCtrl.position == 0.0f))
 					RunPassiveEmulation(Knee);
 				else
 				{
@@ -1174,9 +1194,9 @@ static void SetCtrlParams(StateMachine_e state)
 			break;
 
 		case SwingExtension:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f)) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1185,9 +1205,9 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
-				if((CM_KneeJoint.SwingExtensionCtrl.kd == 0.0f) && (CM_KneeJoint.SwingExtensionCtrl.kp == 0.0f) && (CM_KneeJoint.SwingExtensionCtrl.position == 0.0f))
+				if(((CM_KneeJoint.SwingExtensionCtrl.kd == 0.0f) && (CM_KneeJoint.SwingExtensionCtrl.kp == 0.0f)) && (CM_KneeJoint.SwingExtensionCtrl.position == 0.0f))
 					RunPassiveEmulation(Knee);
 				else
 				{
@@ -1200,9 +1220,9 @@ static void SetCtrlParams(StateMachine_e state)
 			break;
 
 		case CPC:
-			if(Device.Joint == Combined)
+			if((Device.Joint == Ankle) || (Device.Joint == Combined))
 			{
-				if((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
+				if(((CM_AnkleJoint.SwingCtrl.kd == 0.0f) && (CM_AnkleJoint.SwingCtrl.kp == 0.0f)) && (CM_AnkleJoint.SwingCtrl.position == 0.0f))
 					RunPassiveEmulation(Ankle);
 				else
 				{
@@ -1211,7 +1231,7 @@ static void SetCtrlParams(StateMachine_e state)
 					CM_AnkleJoint.ProsthesisCtrl.position = CM_AnkleJoint.SwingCtrl.position;
 				}
 			}
-			if((Device.Joint == Knee) || (Device.Joint == Combined))
+			if(Device.Joint == Combined)
 			{
 				if((CM_KneeJoint.CPC_Ctrl.kd == 0.0f) && (CM_KneeJoint.CPC_Ctrl.kp == 0.0f))
 					RunPassiveEmulation(Knee);
@@ -1219,7 +1239,7 @@ static void SetCtrlParams(StateMachine_e state)
 				{
 					CM_KneeJoint.ProsthesisCtrl.kd = CM_KneeJoint.CPC_Ctrl.kd;
 					CM_KneeJoint.ProsthesisCtrl.kp = CM_KneeJoint.CPC_Ctrl.kp;
-					CM_KneeJoint.ProsthesisCtrl.position = CM_trajectory;
+					CM_KneeJoint.ProsthesisCtrl.position = CM_timeBasedTrajectory;
 				}
 			}
 
